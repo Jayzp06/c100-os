@@ -4,7 +4,17 @@ use tauri::Manager;
 /// On desktop, `main.rs` calls `run()` directly.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Windows opens a second process for a protocol link. Forward its link to
+    // the original WebView; Tauri requires this plugin to be registered first.
+    #[cfg(target_os = "windows")]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.unminimize();
+            let _ = window.set_focus();
+        }
+    }));
+    builder
         // OS notification bridge — used for nudge alerts and event reminders
         .plugin(tauri_plugin_notification::init())
         // Shell-open — allows opening external URLs (e.g. FVSU portal links)

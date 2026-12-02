@@ -25,6 +25,12 @@ export const DESKTOP_API_URL =
   null;
 
 const TOKEN_KEY = "c100-desktop-token";
+const STARTUP_LINK_HANDLED = "c100-desktop-startup-link-handled";
+export const DESKTOP_AUTH_RETRY_EVENT = "c100:desktop-auth-retry";
+
+function showDesktopAuthRetry(): void {
+  window.dispatchEvent(new Event(DESKTOP_AUTH_RETRY_EVENT));
+}
 
 // ---------------------------------------------------------------------------
 // Token storage (localStorage, cleared on explicit logout only)
@@ -69,7 +75,7 @@ export function initDesktop(): void {
 // ---------------------------------------------------------------------------
 
 export async function startDesktopLogin(): Promise<void> {
-  if (!DESKTOP_API_URL) return;
+  if (!DESKTOP_API_URL) throw new Error("Desktop sign-in is unavailable.");
   const { open } = await import("@tauri-apps/plugin-shell");
   await open(`${DESKTOP_API_URL}/api/desktop-auth/login`);
 }
@@ -82,29 +88,50 @@ export async function startDesktopLogin(): Promise<void> {
 // ---------------------------------------------------------------------------
 
 export async function listenForDesktopAuthCallback(): Promise<() => void> {
-  const { onOpenUrl } = await import("@tauri-apps/plugin-deep-link");
-  return onOpenUrl((urls) => {
+  const { getCurrent, onOpenUrl } = await import("@tauri-apps/plugin-deep-link");
+  let handledInThisDocument = false;
+  const handleUrls = (urls: string[]) => {
+    if (handledInThisDocument) return;
     for (const url of urls) {
+      let parsed: URL;
       try {
-        const parsed = new URL(url);
-        if (!url.startsWith("c100ops://auth")) continue;
-        const token = parsed.searchParams.get("token");
-        if (token) {
+        parsed = new URL(url);
+      } catch {
+        continue;
+      }
+      if (parsed.protocol !== "c100ops:" || parsed.host !== "auth" ||
+          (parsed.pathname !== "" && parsed.pathname !== "/") ||
+          parsed.username || parsed.password) continue;
+      const token = parsed.searchParams.get("token");
+      try {
+        // getCurrent can still hold the last callback after a WebView reload.
+        // A marker in this WebView prevents replay after reload or sign-out.
+        sessionStorage.setItem(STARTUP_LINK_HANDLED, "1");
+        if (token && !parsed.searchParams.has("error")) {
+          if (token === getStoredToken()) return;
           saveDesktopToken(token);
-          setAuthTokenGetter(getStoredToken);
+          handledInThisDocument = true;
           window.location.reload();
           return;
         }
-        const error = parsed.searchParams.get("error");
-        if (error) {
-          console.error("[C100 Desktop] Auth error:", error);
-          return;
-        }
       } catch {
-        // ignore malformed URLs
+        // Never display or log the callback URL or its contents.
       }
+      showDesktopAuthRetry();
+      return;
     }
-  });
+  };
+  // Subscribe first so a callback arriving as the window mounts is not lost.
+  const unlisten = await onOpenUrl(handleUrls);
+  try {
+    if (!sessionStorage.getItem(STARTUP_LINK_HANDLED)) {
+      const urls = await getCurrent();
+      if (!sessionStorage.getItem(STARTUP_LINK_HANDLED) && urls?.length) handleUrls(urls);
+    }
+  } catch {
+    // Live callbacks remain available if startup lookup fails.
+  }
+  return unlisten;
 }
 
 // ---------------------------------------------------------------------------

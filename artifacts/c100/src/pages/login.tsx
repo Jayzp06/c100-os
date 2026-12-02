@@ -1,13 +1,29 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useLocation } from "wouter";
 import { useGetOrgSettings } from "@workspace/api-client-react";
 import { useMe } from "@/lib/me";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { ArrowRight, ShieldCheck, Trophy, Users } from "lucide-react";
-import { IS_TAURI, startDesktopLogin } from "@/lib/desktop-auth";
+import { DESKTOP_AUTH_RETRY_EVENT, IS_TAURI, startDesktopLogin } from "@/lib/desktop-auth";
 
 export default function LoginPage() {
+  const [desktopMessage, setDesktopMessage] = useState("");
+  useEffect(() => {
+    if (!IS_TAURI) return;
+    const showRetry = () => setDesktopMessage("Sign-in did not finish. Please try again.");
+    window.addEventListener(DESKTOP_AUTH_RETRY_EVENT, showRetry);
+    return () => window.removeEventListener(DESKTOP_AUTH_RETRY_EVENT, showRetry);
+  }, []);
+
+  async function openDesktopSignIn() {
+    setDesktopMessage("Finish signing in in your browser, then allow it to open C100 Operations.");
+    try {
+      await startDesktopLogin();
+    } catch {
+      setDesktopMessage("Could not open your browser for sign-in. Please try again.");
+    }
+  }
   const me = useMe();
   const [, setLocation] = useLocation();
   const { data: org } = useGetOrgSettings();
@@ -87,12 +103,15 @@ export default function LoginPage() {
                 </p>
               </div>
 
+              {IS_TAURI && desktopMessage && (
+    <p role="status" className="mb-3 text-sm text-muted-foreground">{desktopMessage}</p>
+)}
               {IS_TAURI ? (
                 <Button
                   className="w-full"
                   size="lg"
                   data-testid="button-login"
-                  onClick={() => startDesktopLogin()}
+                  onClick={openDesktopSignIn}
                 >
                   Continue with Replit
                   <ArrowRight className="ml-1 h-4 w-4" />
